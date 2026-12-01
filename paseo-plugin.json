@@ -1,0 +1,8 @@
+{
+  "id": "token-spend",
+  "name": "Spend",
+  "description": "Shows what each project's agents spend, from Claude Code and Codex transcripts, as a share of your monthly plans in dollars",
+  "requirements": {
+    "paseo": ">=0.17.4"
+  }
+}

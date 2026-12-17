@@ -16,7 +16,8 @@ export function ShareBar({
   height = 10,
 }: {
   theme: PluginTheme;
-  parts: readonly { key: string; value: number; rank: number }[];
+  /** `color` replaces the rank's shade. */
+  parts: readonly { key: string; value: number; rank: number; color?: string }[];
   height?: number;
 }) {
   return (
@@ -24,7 +25,7 @@ export function ShareBar({
       {parts
         .filter((part) => part.value > 0)
         .map((part, at) => (
-          <View key={part.key} style={{ flex: part.value, minWidth: 2, marginLeft: at === 0 ? 0 : 2, backgroundColor: shade(theme, part.rank) }} />
+          <View key={part.key} style={{ flex: part.value, minWidth: 2, marginLeft: at === 0 ? 0 : 2, backgroundColor: part.color ?? shade(theme, part.rank) }} />
         ))}
     </View>
   );

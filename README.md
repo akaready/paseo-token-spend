@@ -1,6 +1,6 @@
 # Spend
 
-Shows what each project's agents use, from the size of your Claude Code and Codex transcripts, as a share of your monthly plans in dollars.
+Shows what each project's agents use, counted from your Claude Code and Codex transcripts and calibrated against your live quota, as dollars of your monthly plans.
 
 Plugins are made with 🤍 for the Paseo community. Free to use, fork, and hack on for <a href="LICENSE" target="_blank" rel="noopener noreferrer">non-commercial use</a>.
 
@@ -32,20 +32,22 @@ Update it later with `paseo plugin update token-spend`.
 
 A Spend row in Paseo's sidebar (or **Open Spend** in the Command Center) opens a screen with one card per project:
 
-- Its icon, its dollars, its share of the period, an estimated token count, and the size of its transcripts. A card opens to list the project's workspaces, archived ones included.
-- A summary of each plan's dollars (Claude Max $200 and Codex Plus $20 to start with) and one bar of the biggest projects.
+- Its icon, the dollars it used, its share of the plan, its token count, and the provider split. A card opens to list the project's workspaces, archived ones included.
+- A summary of each plan's dollars used and unspent (Claude Max 20x at $200 and Codex at $20 to start with), and one bar of the biggest projects with the unspent remainder.
 - Week and Month views with arrows to step back, an All, Claude and Codex filter, and a refresh button.
-- A history of the last six months or eight weeks, split by the top projects. Tap a column to jump to that period.
+- A history of the last six months or eight weeks, as used and unspent dollars. Tap a column to jump to that period.
 - A layout for phones, with the controls at the top and refresh in Paseo's header.
 
-A project's dollars are its share of a provider's transcript bytes in the period, times that plan's price. A week gets 7 days of the month's price. Set the prices, and the day a month starts on, under **Settings → Plugins → Spend**.
+Each message is priced at API rates for its model, and a live reading of your weekly quota (`paseo usage`) turns that weight into plan dollars: the weight of the current week divided by the share of the weekly quota used is what a full week is worth, and a month is that scaled by its days. Set the prices, and the day a month starts on, under **Settings → Plugins → Spend**.
 
 &nbsp;
 
 ## 📝 Notes
 
-- **Estimate only.** The plugin never opens a transcript. It lists the folders Claude Code (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`) and Codex (`~/.codex/sessions`, or `$CODEX_HOME`) keep on the daemon machine and reads each file's size and last-write time. The only content it reads is the first line of each Codex transcript, once, to learn the folder the session ran in. Nothing is sent anywhere.
-- **Reads Paseo's own files** for projects, workspaces and icons (`$PASEO_HOME/projects`, default `~/.paseo/projects`), and nothing else.
-- **Not exact.** A file's size says little about the tokens behind it, so token counts are bytes divided by a fixed guess and marked with "~". A long session counts in the period of its last write. Claude folders are matched to projects by name, so a folder that shares a name prefix with a project can be credited to it.
-- **Providers:** Claude Code and Codex only.
+- **Reads transcripts locally.** The plugin reads the usage lines in the transcripts Claude Code (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`) and Codex (`~/.codex/sessions`, or `$CODEX_HOME`) keep on the daemon machine: token counts, working folder, model and time. It runs `paseo usage --json` for your weekly quota. Nothing is sent anywhere, and no credentials are read. The first scan runs in the background with progress; later scans read only what was added. Its state is kept in `$PASEO_HOME/plugin-data/token-spend` (default `~/.paseo`).
+- **Reads Paseo's own files** for projects, workspaces, icons and model rates (`$PASEO_HOME`, default `~/.paseo`), and nothing else.
+- **Folders:** each message's own working folder is matched to a workspace or project by path, longest first, so folders that share a name prefix are told apart.
+- **Estimates:** dollars for periods without a stored quota reading are estimates, marked with "~", that borrow the recent calibration. With no reading at all, or no Paseo CLI, each plan is split by share and no unspent amount is shown.
+- **Limits:** usage outside this Mac (claude.ai, other machines) draws on the same quota but is not counted. Codex history reaches back only as far as its session files exist.
+- **Providers:** Claude Code and Codex only; Cursor and OpenCode are not counted.
 - **Platforms:** the screen works on desktop, web and phone; the numbers describe the machine the daemon runs on.

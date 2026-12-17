@@ -26,18 +26,22 @@ export function History({
   onPick(offset: number): void;
 }) {
   const { colors } = theme;
-  const highest = Math.max(...entries.map((entry) => entry.usd), 0.01);
+  const highest = Math.max(...entries.map((entry) => Math.max(entry.usedUsd, entry.planUsd)), 0.01);
   return (
     <View style={{ flexDirection: "row", gap: compact ? 4 : 8, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
       {entries.map((entry) => {
         const on = entry.offset === current;
-        const parts = [...entry.top.map((row, rank) => ({ key: `${row.projectId ?? "outside"}`, value: row.usd, rank })), { key: "other", value: entry.otherUsd, rank: 3 }];
+        const parts = [
+          { key: "unspent", value: Math.max(0, entry.planUsd - entry.usedUsd), rank: 0, color: tint(colors.foreground, 0.08, colors.surface2) },
+          ...entry.top.map((row, rank) => ({ key: `${row.projectId ?? "outside"}`, value: row.usd, rank, color: shade(theme, rank) })),
+          { key: "other", value: entry.otherUsd, rank: 3, color: shade(theme, 3) },
+        ];
         return (
           <Hover key={entry.offset} style={{ flex: 1, minWidth: 0 }}>
             {(hovered) => (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${entry.label}, ${usd(entry.usd)}`}
+                accessibilityLabel={`${entry.label}, ${usd(entry.usedUsd, !entry.measured)} of ${usd(entry.planUsd)}`}
                 accessibilityState={{ selected: on }}
                 onPress={() => onPick(entry.offset)}
                 style={[
@@ -55,14 +59,14 @@ export function History({
                 ]}
               >
                 <Text numberOfLines={1} style={{ textAlign: "center", color: on ? colors.foreground : colors.foregroundMuted, fontSize: 11.5, fontWeight: on ? "600" : "400", fontVariant: ["tabular-nums"] }}>
-                  {usd(entry.usd)}
+                  {usd(entry.usedUsd, !entry.measured)}
                 </Text>
                 <View style={{ height: BAR_HEIGHT, justifyContent: "flex-end", alignItems: "center" }}>
-                  <View style={{ width: compact ? 22 : 32, height: Math.max(2, (entry.usd / highest) * BAR_HEIGHT), borderRadius: 4, overflow: "hidden", flexDirection: "column" }}>
+                  <View style={{ width: compact ? 22 : 32, height: Math.max(2, (Math.max(entry.usedUsd, entry.planUsd) / highest) * BAR_HEIGHT), borderRadius: 4, overflow: "hidden", flexDirection: "column" }}>
                     {parts
                       .filter((part) => part.value > 0)
                       .map((part) => (
-                        <View key={part.key} style={{ flex: part.value, minHeight: 1, backgroundColor: shade(theme, part.rank) }} />
+                        <View key={part.key} style={{ flex: part.value, minHeight: 1, backgroundColor: part.color }} />
                       ))}
                   </View>
                 </View>

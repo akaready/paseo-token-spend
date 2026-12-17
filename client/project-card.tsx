@@ -4,7 +4,7 @@ import type { z } from "zod";
 import { Pressable, Text, View, type TextStyle } from "react-native";
 import type { spendReport } from "../shared/spend";
 import { PROVIDER_NAMES } from "../shared/spend";
-import { percent, size, tokens, usd } from "./format";
+import { percent, tokens, usd } from "./format";
 import { BUTTON_WEB, Hover, tint } from "./parts";
 import { ProjectIcon } from "./project-icon";
 import { shade } from "./share-bar";
@@ -20,6 +20,7 @@ export function ProjectCard({
   icon,
   open,
   compact,
+  estimated,
   onToggle,
 }: {
   theme: PluginTheme;
@@ -27,6 +28,8 @@ export function ProjectCard({
   icon: string | null;
   open: boolean;
   compact: boolean;
+  /** Whether the dollars are estimates, shown with a "~". */
+  estimated: boolean;
   onToggle(): void;
 }) {
   const { colors } = theme;
@@ -50,7 +53,7 @@ export function ProjectCard({
               <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
                 {project.name}
               </Text>
-              <Text style={[NUMBERS, { color: colors.foreground, fontSize: 14, fontWeight: "600" }]}>{usd(project.usd)}</Text>
+              <Text style={[NUMBERS, { color: colors.foreground, fontSize: 14, fontWeight: "600" }]}>{usd(project.usd, estimated)}</Text>
               <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
             </View>
             <View style={{ height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: tint(colors.foreground, 0.08, colors.surface2) }}>
@@ -59,11 +62,10 @@ export function ProjectCard({
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 6 }}>
               <Text style={[NUMBERS, meta, { color: colors.foreground, fontWeight: "600" }]}>{percent(project.share)}</Text>
               <Text style={[NUMBERS, meta]}>{tokens(project.tokens)} tokens</Text>
-              <Text style={[NUMBERS, meta]}>{size(project.bytes)}</Text>
               {project.byProvider.map((entry) => (
                 <View key={entry.provider} style={{ height: 20, justifyContent: "center", paddingHorizontal: 6, borderRadius: 6, backgroundColor: colors.surface2 }}>
                   <Text style={[NUMBERS, { color: colors.foregroundMuted, fontSize: 11.5 }]}>
-                    {PROVIDER_NAMES[entry.provider]} {usd(entry.usd)}
+                    {PROVIDER_NAMES[entry.provider]} {usd(entry.usd, estimated)}
                   </Text>
                 </View>
               ))}
@@ -82,13 +84,13 @@ export function ProjectCard({
                   {workspace.name}
                 </Text>
                 <Text numberOfLines={1} style={[NUMBERS, meta]}>
-                  {[workspace.branch && workspace.branch !== workspace.name ? workspace.branch : null, workspace.archived ? "Archived" : null, `${tokens(workspace.tokens)} tokens`, size(workspace.bytes)]
+                  {[workspace.branch && workspace.branch !== workspace.name ? workspace.branch : null, workspace.archived ? "Archived" : null, `${tokens(workspace.tokens)} tokens`]
                     .filter(Boolean)
                     .join(" · ")}
                 </Text>
               </View>
               <Text style={[NUMBERS, meta]}>{percent(workspace.share)}</Text>
-              <Text style={[NUMBERS, { color: colors.foreground, fontSize: 12.5, fontWeight: "500", minWidth: 52, textAlign: "right" }]}>{usd(workspace.usd)}</Text>
+              <Text style={[NUMBERS, { color: colors.foreground, fontSize: 12.5, fontWeight: "500", minWidth: 52, textAlign: "right" }]}>{usd(workspace.usd, estimated)}</Text>
             </View>
           ))
         : null}

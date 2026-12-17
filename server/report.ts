@@ -1,13 +1,12 @@
 import { PROVIDERS, PROVIDER_NAMES, type Period, type Provider, type SpendSettings, spendReport } from "../shared/spend";
 import type { z } from "zod";
 import { readAttribution, type Attribution } from "./attribution";
-import { localDay, walkTranscripts, type Usage } from "./walk";
+import { capacity, loadQuota, measuredIn, planLabel, refreshQuota } from "./quota";
+import { dollars, loadRates } from "./rates";
+import { eachBucket, localDay, scanIfStale, scanStatus } from "./scan";
 
 export type Report = z.output<typeof spendReport.output>;
 type Input = z.output<typeof spendReport.input>;
-
-/** A transcript's bytes per token. Only a guess: lines of JSON carry far more than their tokens. One figure per provider. */
-const BYTES_PER_TOKEN: Record<Provider, number> = { claude: 4, codex: 4 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -58,112 +57,187 @@ export function periodRange(period: Period, offset: number, cycleDay: number, no
   };
 }
 
-type Bytes = Record<Provider, number>;
-const zero = (): Bytes => ({ claude: 0, codex: 0 });
+interface Amount {
+  /** Usage priced at API rates. */
+  weighted: Record<Provider, number>;
+  tokens: Record<Provider, number>;
+}
+const zero = (): Amount => ({ weighted: { claude: 0, codex: 0 }, tokens: { claude: 0, codex: 0 } });
+const sum = (amount: Amount, provider: Provider, weighted: number, tokens: number) => {
+  amount.weighted[provider] += weighted;
+  amount.tokens[provider] += tokens;
+};
 
-interface Group {
+/** Usage per day, provider and working directory, priced once for every period a report looks at. */
+interface Row {
+  day: string;
+  provider: Provider;
+  cwd: string;
+  weighted: number;
+  tokens: number;
+}
+
+function collectRows(): Row[] {
+  const rows = new Map<string, Row>();
+  for (const bucket of eachBucket()) {
+    const id = `${bucket.day}|${bucket.provider}|${bucket.cwd}`;
+    const row = rows.get(id) ?? { day: bucket.day, provider: bucket.provider, cwd: bucket.cwd, weighted: 0, tokens: 0 };
+    rows.set(id, row);
+    row.weighted += dollars(bucket.provider, bucket.model, bucket.tokens);
+    row.tokens += bucket.tokens.reduce((total, count) => total + count, 0);
+  }
+  return [...rows.values()];
+}
+
+interface Group extends Amount {
   projectId: string | null;
   workspaceId: string | null;
-  bytes: Bytes;
 }
 
-/** A period's bytes per project and workspace, and what each is worth in dollars of the plans in `prices`. */
-function allocate(usage: readonly Usage[], range: Range, prices: Record<Provider, number>, attribution: Attribution) {
-  const totals = zero();
-  const projects = new Map<string, Group & { workspaces: Map<string, Group> }>();
-  for (const row of usage) {
-    if (row.day < range.from || row.day > range.to || prices[row.provider] <= 0) continue;
-    const owner = attribution.ownerOf(row.key);
-    totals[row.provider] += row.bytes;
-    const projectKey = owner.projectId ?? "";
-    const project = projects.get(projectKey) ?? { ...owner, workspaceId: null, bytes: zero(), workspaces: new Map() };
-    projects.set(projectKey, project);
-    project.bytes[row.provider] += row.bytes;
-    const workspaceKey = owner.workspaceId ?? "";
-    const workspace = project.workspaces.get(workspaceKey) ?? { ...owner, bytes: zero() };
-    project.workspaces.set(workspaceKey, workspace);
-    workspace.bytes[row.provider] += row.bytes;
-  }
-  const usd = (bytes: Bytes) =>
-    PROVIDERS.reduce((sum, provider) => sum + (totals[provider] > 0 ? (bytes[provider] / totals[provider]) * prices[provider] * range.planFactor : 0), 0);
-  return { totals, projects: [...projects.values()], usd };
-}
-
-const tokensOf = (bytes: Bytes) => PROVIDERS.reduce((sum, provider) => sum + bytes[provider] / BYTES_PER_TOKEN[provider], 0);
-const bytesOf = (bytes: Bytes) => bytes.claude + bytes.codex;
+const dayCount = (range: Range) => {
+  const at = (day: string) => new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))).getTime();
+  return Math.round((at(range.to) - at(range.from)) / DAY_MS) + 1;
+};
 
 function planName(provider: Provider, price: number): string {
+  const label = planLabel(provider);
+  if (provider === "claude" && label) return `Claude ${label}`;
   const tier = provider === "claude" ? (price >= 100 ? "Max" : price >= 20 ? "Pro" : "") : price >= 100 ? "Pro" : price >= 20 ? "Plus" : "";
   return tier ? `${PROVIDER_NAMES[provider]} ${tier}` : PROVIDER_NAMES[provider];
 }
 
+/** One period: its usage per project and workspace, and what each provider's usage is worth in dollars of its plan. */
+function allocate(rows: readonly Row[], range: Range, prices: Record<Provider, number>, attribution: Attribution) {
+  const totals = zero();
+  const projects = new Map<string, Group & { workspaces: Map<string, Group> }>();
+  for (const row of rows) {
+    if (row.day < range.from || row.day > range.to || prices[row.provider] <= 0) continue;
+    const owner = attribution.ownerOf(row.cwd);
+    sum(totals, row.provider, row.weighted, row.tokens);
+    const projectKey = owner.projectId ?? "";
+    const project = projects.get(projectKey) ?? { ...zero(), ...owner, workspaceId: null, workspaces: new Map() };
+    projects.set(projectKey, project);
+    sum(project, row.provider, row.weighted, row.tokens);
+    const workspaceKey = owner.workspaceId ?? "";
+    const workspace = project.workspaces.get(workspaceKey) ?? { ...zero(), ...owner };
+    project.workspaces.set(workspaceKey, workspace);
+    sum(workspace, row.provider, row.weighted, row.tokens);
+  }
+
+  const days = dayCount(range);
+  const plans = PROVIDERS.filter((provider) => prices[provider] > 0).map((provider) => {
+    const planUsd = prices[provider] * range.planFactor;
+    const overall = capacity(provider);
+    const inside = measuredIn(provider, range.from, range.to);
+    const weekly = inside.weekly ?? overall.weekly;
+    return {
+      provider,
+      planUsd,
+      capacity: weekly === null ? null : (weekly * days) / 7,
+      measured: weekly !== null && inside.measured,
+      lowConfidence: weekly !== null && inside.weekly === null && overall.lowConfidence,
+    };
+  });
+  /** Dollars of the plans that some weighted usage accounts for. */
+  const usd = (amount: Amount, only?: Provider) =>
+    plans.reduce((total, plan) => {
+      if (only && plan.provider !== only) return total;
+      const weighted = amount.weighted[plan.provider];
+      if (plan.capacity) return total + (weighted / plan.capacity) * plan.planUsd;
+      return total + (totals.weighted[plan.provider] > 0 ? (weighted / totals.weighted[plan.provider]) * plan.planUsd : 0);
+    }, 0);
+  const usedUsd = usd(totals);
+  const planUsd = plans.reduce((total, plan) => total + plan.planUsd, 0);
+  return { totals, projects: [...projects.values()], plans, usd, usedUsd, planUsd };
+}
+
+const tokensOf = (amount: Amount, only?: Provider) => PROVIDERS.reduce((total, provider) => total + (!only || only === provider ? amount.tokens[provider] : 0), 0);
+
 export async function buildReport(input: Input, settings: SpendSettings): Promise<Report> {
-  const [usage, attribution] = await Promise.all([walkTranscripts(input.refresh), readAttribution()]);
+  scanIfStale(input.refresh);
+  void refreshQuota(input.refresh);
+  const [attribution] = await Promise.all([readAttribution(), loadRates(), loadQuota()]);
+  const rows = collectRows();
   const prices: Record<Provider, number> = {
     claude: input.provider === "codex" ? 0 : settings.plans.claude,
     codex: input.provider === "claude" ? 0 : settings.plans.codex,
   };
   const range = periodRange(input.period, input.offset, settings.cycleDay);
-  const now = allocate(usage, range, prices, attribution);
-  const totalUsd = now.usd(now.totals);
+  const now = allocate(rows, range, prices, attribution);
+  const measuredAll = (plans: typeof now.plans) => plans.length > 0 && plans.every((plan) => plan.measured);
 
   const projects = now.projects
     .map((project) => {
-      const usd = now.usd(project.bytes);
+      const usd = now.usd(project);
       return {
         projectId: project.projectId,
         name: attribution.projectName(project.projectId),
-        bytes: bytesOf(project.bytes),
-        tokens: tokensOf(project.bytes),
-        share: totalUsd > 0 ? usd / totalUsd : 0,
+        tokens: tokensOf(project),
         usd,
-        byProvider: PROVIDERS.filter((provider) => project.bytes[provider] > 0).map((provider) => {
-          const only = { ...zero(), [provider]: project.bytes[provider] };
-          return { provider, bytes: only[provider], tokens: tokensOf(only), usd: now.usd(only) };
-        }),
+        share: now.planUsd > 0 ? usd / now.planUsd : 0,
+        shareOfUsed: now.usedUsd > 0 ? usd / now.usedUsd : 0,
+        byProvider: PROVIDERS.filter((provider) => project.tokens[provider] > 0).map((provider) => ({ provider, tokens: project.tokens[provider], usd: now.usd(project, provider) })),
         workspaces: [...project.workspaces.values()]
           .map((workspace) => {
-            const wsUsd = now.usd(workspace.bytes);
+            const wsUsd = now.usd(workspace);
             const info = workspace.workspaceId ? attribution.workspace(workspace.workspaceId) : { name: "Other", branch: null, archived: false };
             return {
               workspaceId: workspace.workspaceId,
               ...info,
-              bytes: bytesOf(workspace.bytes),
-              tokens: tokensOf(workspace.bytes),
-              share: totalUsd > 0 ? wsUsd / totalUsd : 0,
+              tokens: tokensOf(workspace),
               usd: wsUsd,
+              share: now.planUsd > 0 ? wsUsd / now.planUsd : 0,
+              shareOfUsed: now.usedUsd > 0 ? wsUsd / now.usedUsd : 0,
             };
           })
-          .sort((a, b) => b.usd - a.usd || b.bytes - a.bytes),
+          .sort((a, b) => b.usd - a.usd || b.tokens - a.tokens),
       };
     })
-    .sort((a, b) => b.usd - a.usd || b.bytes - a.bytes);
+    .sort((a, b) => b.usd - a.usd || b.tokens - a.tokens);
 
   const count = input.period === "month" ? 6 : 8;
   const history = Array.from({ length: count }, (_, at) => {
     const offset = at - count + 1;
     const past = periodRange(input.period, offset, settings.cycleDay);
-    const slice = allocate(usage, past, prices, attribution);
-    const rows = slice.projects
-      .map((project) => ({ projectId: project.projectId, name: attribution.projectName(project.projectId), usd: slice.usd(project.bytes) }))
+    const slice = offset === 0 ? now : allocate(rows, past, prices, attribution);
+    const ranked = slice.projects
+      .map((project) => ({ projectId: project.projectId, name: attribution.projectName(project.projectId), usd: slice.usd(project) }))
       .sort((a, b) => b.usd - a.usd);
-    const usd = slice.usd(slice.totals);
-    const top = rows.slice(0, 3);
-    return { label: past.short, offset, usd, top, otherUsd: Math.max(0, usd - top.reduce((sum, row) => sum + row.usd, 0)) };
+    const top = ranked.slice(0, 3);
+    return {
+      label: past.short,
+      offset,
+      usedUsd: slice.usedUsd,
+      planUsd: slice.planUsd,
+      measured: measuredAll(slice.plans),
+      top,
+      otherUsd: Math.max(0, slice.usedUsd - top.reduce((total, row) => total + row.usd, 0)),
+    };
   });
 
   return {
     label: range.label,
     from: range.from,
     to: range.to,
-    providers: PROVIDERS.filter((provider) => prices[provider] > 0).map((provider) => ({
-      provider,
-      plan: planName(provider, prices[provider]),
-      bytes: now.totals[provider],
-      tokens: now.totals[provider] / BYTES_PER_TOKEN[provider],
-      usd: now.totals[provider] > 0 ? prices[provider] * range.planFactor : 0,
-      planUsd: prices[provider] * range.planFactor,
-    })),
+    measured: measuredAll(now.plans),
+    scan: scanStatus(),
+    providers: now.plans.map((plan) => {
+      const used = now.usd(now.totals, plan.provider);
+      const calibrated = plan.capacity !== null;
+      return {
+        provider: plan.provider,
+        plan: planName(plan.provider, prices[plan.provider]),
+        tokens: now.totals.tokens[plan.provider],
+        weightedUsd: now.totals.weighted[plan.provider],
+        usedUsd: used,
+        planUsd: plan.planUsd,
+        unspentUsd: calibrated || used === 0 ? Math.max(0, plan.planUsd - used) : 0,
+        usedPct: plan.planUsd > 0 ? (used / plan.planUsd) * 100 : 0,
+        calibrated,
+        measured: plan.measured,
+        lowConfidence: plan.lowConfidence,
+      };
+    }),
     projects,
     history,
   };

@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { spendIcons, spendReport, type Period } from "../shared/spend";
-import { size, tokens, usd } from "./format";
+import { tokens, usd } from "./format";
 import { History } from "./history";
 import { IconButton, Segmented, tint } from "./parts";
 import { ProjectCard } from "./project-card";
@@ -37,7 +37,7 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const read = useRpc(spendReport);
   const readIcons = useRpc(spendIcons);
-  // A refresh asks the daemon to skip its 30 second cache for the next read only.
+  // A refresh asks the daemon to rescan now rather than when its last scan is 30 seconds old, for the next read only.
   const skipCache = useRef(false);
   const query = useQuery({
     queryKey: ["spend", period, offset, provider],
@@ -46,7 +46,7 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
       skipCache.current = false;
       return read({ period, offset, provider, refresh });
     },
-    refetchInterval: 60_000,
+    refetchInterval: (current) => (current.state.data?.scan.scanning ? 3_000 : 60_000),
     placeholderData: keepPreviousData,
   });
   const icons = useQuery({ queryKey: ["spend-icons"], queryFn: () => readIcons({}), staleTime: 300_000 }).data?.icons ?? {};
@@ -101,6 +101,11 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
 
   const barProjects = report ? report.projects.slice(0, BAR_PROJECTS) : [];
   const barOther = report ? report.projects.slice(BAR_PROJECTS).reduce((sum, project) => sum + project.share, 0) : 0;
+  const planTotal = report ? report.providers.reduce((sum, entry) => sum + entry.planUsd, 0) : 0;
+  const barUnspent = planTotal > 0 && report ? report.providers.reduce((sum, entry) => sum + entry.unspentUsd, 0) / planTotal : 0;
+  const unspentColor = tint(colors.foreground, 0.1, colors.surface2);
+  const estimated = report ? !report.measured : false;
+  const scan = report?.scan;
   const card = { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 };
   const heading = { color: colors.foreground, fontSize: 16, fontWeight: "600" as const };
 
@@ -125,23 +130,28 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
             </View>
           ) : null}
           <View style={[card, { paddingHorizontal: 14, paddingVertical: 16, gap: 14 }]}>
+            {scan?.scanning && scan.filesTotal > 0 ? (
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12.5, fontVariant: ["tabular-nums"] }}>
+                Scanning {scan.filesDone.toLocaleString("en-US")} of {scan.filesTotal.toLocaleString("en-US")} files
+              </Text>
+            ) : null}
             {report.providers.map((entry) => (
               <View key={entry.provider} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 }}>
                 <Text style={[heading, { fontVariant: ["tabular-nums"] }]}>
-                  {usd(entry.usd)} of {usd(entry.planUsd)}
+                  {usd(entry.usedUsd, !entry.measured)} of {usd(entry.planUsd)} used
                 </Text>
                 <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{entry.plan}</Text>
                 <View style={{ flex: 1 }} />
                 <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-                  {tokens(entry.tokens)} tokens {"·"} {size(entry.bytes)}
+                  {tokens(entry.tokens)} tokens
                 </Text>
               </View>
             ))}
-            {report.projects.length > 0 ? (
+            {report.projects.length > 0 || barUnspent > 0 ? (
               <>
                 <ShareBar
                   theme={theme}
-                  parts={[...barProjects.map((project, rank) => ({ key: project.projectId ?? "outside", value: project.share, rank })), { key: "other", value: barOther, rank: BAR_PROJECTS }]}
+                  parts={[...barProjects.map((project, rank) => ({ key: project.projectId ?? "outside", value: project.share, rank })), { key: "other", value: barOther, rank: BAR_PROJECTS }, { key: "unspent", value: barUnspent, rank: 0, color: unspentColor }]}
                 />
                 <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 14, rowGap: 6 }}>
                   {barProjects.map((project, rank) => (
@@ -156,6 +166,12 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: shade(theme, BAR_PROJECTS) }} />
                       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Other</Text>
+                    </View>
+                  ) : null}
+                  {barUnspent > 0 ? (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: unspentColor }} />
+                      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Unspent</Text>
                     </View>
                   ) : null}
                 </View>
@@ -179,6 +195,7 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
                     icon={project.projectId ? (icons[project.projectId] ?? null) : null}
                     open={open.has(key)}
                     compact={compact}
+                    estimated={estimated}
                     onToggle={() => toggle(key)}
                   />
                 );

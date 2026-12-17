@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { encodeCwd } from "./walk";
 
 interface ProjectRecord {
   projectId: string;
@@ -28,8 +27,8 @@ export interface Owner {
 export interface Attribution {
   projectName(projectId: string | null): string;
   workspace(workspaceId: string): { name: string; branch: string | null; archived: boolean };
-  /** The project and workspace a transcript folder (a working directory in Claude's folder naming) belongs to. */
-  ownerOf(key: string): Owner;
+  /** The project and workspace a working directory belongs to: the longest workspace or project path it sits in. */
+  ownerOf(cwd: string): Owner;
 }
 
 const OUTSIDE = "Outside Paseo";
@@ -47,9 +46,8 @@ async function readList<Item>(file: string): Promise<Item[]> {
 let cached: { at: number; value: Attribution } | null = null;
 
 /**
- * Where each folder's spend goes. Paseo's projects and workspaces (archived ones too) are read from its own files; each
- * path is named the way Claude Code names a folder, and a folder belongs to the longest name it starts with, a
- * workspace's working directory before a project's root.
+ * Where each working directory's spend goes. Paseo's projects and workspaces (archived ones too) are read from its own
+ * files; a directory belongs to the longest path it is inside, a workspace's directory before a project's root.
  */
 export async function readAttribution(): Promise<Attribution> {
   if (cached && Date.now() - cached.at < TTL_MS) return cached.value;
@@ -66,14 +64,14 @@ export async function readAttribution(): Promise<Attribution> {
   };
   const byWorkspace = new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace]));
 
-  const candidates: { name: string; owner: Owner; rank: number }[] = [];
+  const candidates: { path: string; owner: Owner; rank: number }[] = [];
   for (const workspace of workspaces) {
     // A live workspace wins a tie with an archived one over the same directory.
-    candidates.push({ name: encodeCwd(workspace.cwd), owner: { projectId: projectOf(workspace), workspaceId: workspace.workspaceId }, rank: workspace.archivedAt ? 1 : 0 });
-    if (workspace.mainRepoRoot) candidates.push({ name: encodeCwd(workspace.mainRepoRoot), owner: { projectId: projectOf(workspace), workspaceId: null }, rank: 3 });
+    candidates.push({ path: workspace.cwd, owner: { projectId: projectOf(workspace), workspaceId: workspace.workspaceId }, rank: workspace.archivedAt ? 1 : 0 });
+    if (workspace.mainRepoRoot) candidates.push({ path: workspace.mainRepoRoot, owner: { projectId: projectOf(workspace), workspaceId: null }, rank: 3 });
   }
-  for (const project of projects) candidates.push({ name: encodeCwd(project.rootPath), owner: { projectId: project.projectId, workspaceId: null }, rank: 2 });
-  candidates.sort((a, b) => b.name.length - a.name.length || a.rank - b.rank);
+  for (const project of projects) candidates.push({ path: project.rootPath, owner: { projectId: project.projectId, workspaceId: null }, rank: 2 });
+  candidates.sort((a, b) => b.path.length - a.path.length || a.rank - b.rank);
 
   const memo = new Map<string, Owner>();
   const value: Attribution = {
@@ -86,12 +84,12 @@ export async function readAttribution(): Promise<Attribution> {
         archived: Boolean(workspace?.archivedAt),
       };
     },
-    ownerOf(key) {
-      let owner = memo.get(key);
+    ownerOf(cwd) {
+      let owner = memo.get(cwd);
       if (!owner) {
-        const hit = key ? candidates.find((candidate) => key === candidate.name || key.startsWith(`${candidate.name}-`)) : undefined;
+        const hit = cwd ? candidates.find((candidate) => cwd === candidate.path || cwd.startsWith(candidate.path.endsWith("/") ? candidate.path : `${candidate.path}/`)) : undefined;
         owner = hit?.owner ?? { projectId: null, workspaceId: null };
-        memo.set(key, owner);
+        memo.set(cwd, owner);
       }
       return owner;
     },

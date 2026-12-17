@@ -33,7 +33,7 @@ Update it later with `paseo plugin update token-spend`.
 A Spend row in Paseo's sidebar (or **Open Spend** in the Command Center) opens a screen with one card per project:
 
 - Its icon, the dollars it used, its share of the plan, its token count, and the provider split. A card opens to list the project's workspaces, archived ones included.
-- A summary of each plan's dollars used and unspent (Claude Max 20x at $200 and Codex at $20 to start with), and one bar of the biggest projects with the unspent remainder.
+- A summary of each plan's dollars used and unspent (Claude Max 20x at $200 and Codex at $100 to start with), and one bar of the biggest projects with the unspent remainder.
 - Week and Month views with arrows to step back, an All, Claude and Codex filter, and a refresh button.
 - A history of the last six months or eight weeks, as used and unspent dollars. Tap a column to jump to that period.
 - A layout for phones, with the controls at the top and refresh in Paseo's header.

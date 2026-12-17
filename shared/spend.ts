@@ -17,7 +17,7 @@ export const spendSettings = defineSettings({
   version: 1,
   schema: z.object({
     /** What each provider's plan costs a month, in dollars. 0 leaves the provider out. */
-    plans: z.object({ claude: z.number().min(0).default(200), codex: z.number().min(0).default(20) }).default({ claude: 200, codex: 20 }),
+    plans: z.object({ claude: z.number().min(0).default(200), codex: z.number().min(0).default(100) }).default({ claude: 200, codex: 100 }),
     /** The day a month starts on, so a month matches the invoice. */
     cycleDay: z.number().int().min(1).max(28).default(1),
   }),

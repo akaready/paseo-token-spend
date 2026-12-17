@@ -1,12 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { z } from "zod";
 import { Pressable, Text, View } from "react-native";
-import type { spendReport } from "../shared/spend";
-import { usd } from "./format";
+import type { reportSchema } from "../shared/spend";
+import { planUsd, usd } from "./format";
 import { BUTTON_WEB, Hover, tint } from "./parts";
 import { shade } from "./share-bar";
 
-type Entry = z.output<typeof spendReport.output>["history"][number];
+type Entry = z.output<typeof reportSchema>["history"][number];
 
 const BAR_HEIGHT = 96;
 
@@ -41,7 +41,7 @@ export function History({
             {(hovered) => (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${entry.label}, ${usd(entry.usedUsd, !entry.measured)} of ${usd(entry.planUsd)}`}
+                accessibilityLabel={`${entry.label}, ${usd(entry.usedUsd, !entry.measured)} of ${planUsd(entry.planUsd)}`}
                 accessibilityState={{ selected: on }}
                 onPress={() => onPick(entry.offset)}
                 style={[

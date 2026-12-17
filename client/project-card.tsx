@@ -2,14 +2,14 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { z } from "zod";
 import { Pressable, Text, View, type TextStyle } from "react-native";
-import type { spendReport } from "../shared/spend";
+import type { reportSchema } from "../shared/spend";
 import { PROVIDER_NAMES } from "../shared/spend";
 import { percent, tokens, usd } from "./format";
 import { BUTTON_WEB, Hover, tint } from "./parts";
 import { ProjectIcon } from "./project-icon";
 import { shade } from "./share-bar";
 
-export type ReportProject = z.output<typeof spendReport.output>["projects"][number];
+export type ReportProject = z.output<typeof reportSchema>["projects"][number];
 
 const NUMBERS: TextStyle = { fontVariant: ["tabular-nums"] };
 

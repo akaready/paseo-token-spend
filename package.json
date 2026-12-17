@@ -1,7 +1,7 @@
 {
   "name": "token-spend",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Shows what each project's agents use, counted from Claude Code and Codex transcripts and calibrated against your live quota, as dollars of your monthly plans",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

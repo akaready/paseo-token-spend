@@ -1,11 +1,12 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Text, View } from "react-native";
-import { spendIcons, spendReport, type Period } from "../shared/spend";
-import { tokens, usd } from "./format";
+import { spendIcons, type Period } from "../shared/spend";
+import { useAccountReport } from "./account";
+import { planUsd, tokens, usd } from "./format";
 import { History } from "./history";
 import { IconButton, Segmented, tint } from "./parts";
 import { ProjectCard } from "./project-card";
@@ -28,34 +29,16 @@ const PHONE_HEADER = 56;
 /** Projects that get their own part of the summary bar; the rest share one. */
 const BAR_PROJECTS = 5;
 
-export function SpendScreen({ theme, layout }: PluginScreenProps) {
+export function SpendScreen({ theme, layout, host }: PluginScreenProps) {
   const { colors } = theme;
   const compact = layout.compact;
   const [period, setPeriod] = useState<Period>("month");
   const [offset, setOffset] = useState(0);
   const [provider, setProvider] = useState<ProviderFilter>("all");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const read = useRpc(spendReport);
   const readIcons = useRpc(spendIcons);
-  // A refresh asks the daemon to rescan now rather than when its last scan is 30 seconds old, for the next read only.
-  const skipCache = useRef(false);
-  const query = useQuery({
-    queryKey: ["spend", period, offset, provider],
-    queryFn: () => {
-      const refresh = skipCache.current;
-      skipCache.current = false;
-      return read({ period, offset, provider, refresh });
-    },
-    refetchInterval: (current) => (current.state.data?.scan.scanning ? 3_000 : 60_000),
-    placeholderData: keepPreviousData,
-  });
+  const { report, partial, isError, isFetching, refresh } = useAccountReport(host.id, { period, offset, provider });
   const icons = useQuery({ queryKey: ["spend-icons"], queryFn: () => readIcons({}), staleTime: 300_000 }).data?.icons ?? {};
-  const report = query.data;
-
-  const refresh = () => {
-    skipCache.current = true;
-    void query.refetch();
-  };
   const toggle = (key: string) =>
     setOpen((current) => {
       const next = new Set(current);
@@ -97,14 +80,14 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
       <IconButton theme={theme} icon="ChevronRight" label="Next period" large={compact} disabled={offset >= 0} onPress={() => setOffset((value) => Math.min(0, value + 1))} />
     </View>
   );
-  const refreshButton = <IconButton theme={theme} icon="RotateCw" label="Refresh" large={compact} disabled={query.isFetching} onPress={refresh} />;
+  const refreshButton = <IconButton theme={theme} icon="RotateCw" label="Refresh" large={compact} disabled={isFetching} onPress={refresh} />;
 
   const barProjects = report ? report.projects.slice(0, BAR_PROJECTS) : [];
   const barOther = report ? report.projects.slice(BAR_PROJECTS).reduce((sum, project) => sum + project.share, 0) : 0;
   const planTotal = report ? report.providers.reduce((sum, entry) => sum + entry.planUsd, 0) : 0;
   const barUnspent = planTotal > 0 && report ? report.providers.reduce((sum, entry) => sum + entry.unspentUsd, 0) / planTotal : 0;
   const unspentColor = tint(colors.foreground, 0.1, colors.surface2);
-  const estimated = report ? !report.measured : false;
+  const estimated = report ? !report.measured || partial : false;
   const scan = report?.scan;
   const card = { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 };
   const heading = { color: colors.foreground, fontSize: 16, fontWeight: "600" as const };
@@ -138,7 +121,7 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
             {report.providers.map((entry) => (
               <View key={entry.provider} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 }}>
                 <Text style={[heading, { fontVariant: ["tabular-nums"] }]}>
-                  {usd(entry.usedUsd, !entry.measured)} of {usd(entry.planUsd)} used
+                  {usd(entry.usedUsd, !entry.measured)} of {planUsd(entry.planUsd)} used
                 </Text>
                 <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{entry.plan}</Text>
                 <View style={{ flex: 1 }} />
@@ -206,7 +189,7 @@ export function SpendScreen({ theme, layout }: PluginScreenProps) {
           <Text style={[heading, { marginTop: 8 }]}>History</Text>
           <History theme={theme} entries={report.history} current={offset} compact={compact} onPick={setOffset} />
         </ScrollView>
-      ) : query.isError ? (
+      ) : isError ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
           <Text style={{ color: tint(colors.foreground, 0.7, colors.foregroundMuted), fontSize: 12.5 }}>Could not read your usage</Text>
         </View>

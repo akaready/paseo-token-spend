@@ -7,6 +7,7 @@ interface ProjectRecord {
   rootPath: string;
   displayName: string | null;
   customName: string | null;
+  projectKey?: string | null;
 }
 interface WorkspaceRecord {
   workspaceId: string;
@@ -26,6 +27,8 @@ export interface Owner {
 
 export interface Attribution {
   projectName(projectId: string | null): string;
+  /** The same on every host for the same project: its repo's remote, else its folder's name. Project ids differ per host. */
+  projectKey(projectId: string | null): string;
   workspace(workspaceId: string): { name: string; branch: string | null; archived: boolean };
   /** The project and workspace a working directory belongs to: the longest workspace or project path it sits in. */
   ownerOf(cwd: string): Owner;
@@ -54,12 +57,15 @@ export async function readAttribution(): Promise<Attribution> {
   const [projects, workspaces] = await Promise.all([readList<ProjectRecord>("projects.json"), readList<WorkspaceRecord>("workspaces.json")]);
   const names = new Map(projects.map((project) => [project.projectId, project.customName || project.displayName || "Untitled"]));
   // A workspace whose project Paseo no longer has joins the project that owns its repo, or stands as one named for its repo.
+  const keys = new Map(projects.map((project) => [project.projectId, project.projectKey?.startsWith("remote:") ? project.projectKey : `dir:${basename(project.rootPath) || project.displayName || "untitled"}`]));
   const byRoot = new Map(projects.map((project) => [project.rootPath, project.projectId]));
   const projectOf = (workspace: WorkspaceRecord): string => {
     if (names.has(workspace.projectId)) return workspace.projectId;
     const home = workspace.mainRepoRoot ? byRoot.get(workspace.mainRepoRoot) : undefined;
     if (home) return home;
-    names.set(workspace.projectId, basename(workspace.mainRepoRoot || workspace.cwd) || "Untitled");
+    const folder = basename(workspace.mainRepoRoot || workspace.cwd) || "Untitled";
+    names.set(workspace.projectId, folder);
+    keys.set(workspace.projectId, `dir:${folder}`);
     return workspace.projectId;
   };
   const byWorkspace = new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace]));
@@ -76,6 +82,7 @@ export async function readAttribution(): Promise<Attribution> {
   const memo = new Map<string, Owner>();
   const value: Attribution = {
     projectName: (projectId) => (projectId ? (names.get(projectId) ?? "Untitled") : OUTSIDE),
+    projectKey: (projectId) => (projectId ? (keys.get(projectId) ?? projectId) : ""),
     workspace(workspaceId) {
       const workspace = byWorkspace.get(workspaceId);
       return {

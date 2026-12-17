@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { localDay } from "../shared/rollup";
 import type { Provider } from "../shared/spend";
 import type { Tokens } from "./rates";
 
@@ -43,12 +44,6 @@ let loaded = false;
 let running: Promise<void> | null = null;
 
 const dataDir = () => join(process.env.PASEO_HOME ?? join(homedir(), ".paseo"), "plugin-data", "token-spend");
-
-/** The local calendar day of a time, as YYYY-MM-DD. */
-export function localDay(ms: number): string {
-  const date = new Date(ms);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 
 export const scanStatus = (): ScanStatus => ({ ...status });
 export const scanStats = () => ({ messages, files: Object.keys(files).length, seen: seen.size, buckets: buckets.size });

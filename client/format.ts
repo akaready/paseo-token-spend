@@ -3,6 +3,9 @@ export function usd(amount: number, estimated = false): string {
   return `${estimated ? "~" : ""}$${Math.abs(amount) >= 100 ? Math.round(amount) : amount.toFixed(2)}`;
 }
 
+/** A plan's price: always whole dollars. */
+export const planUsd = (amount: number): string => `$${Math.round(amount)}`;
+
 const compact = (value: number) => (value >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
 
 /** A token count, as 12.4M. */

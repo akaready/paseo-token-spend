@@ -4,14 +4,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { PROVIDERS, type Provider } from "../shared/spend";
 import { dollars, loadRates } from "./rates";
-import { eachHour, localDay, scanStatus } from "./scan";
+import { eachHour, scanStatus } from "./scan";
 
 const LIVE_MS = 5 * 60_000;
 const READING_GAP_MS = 10 * 60_000;
 const MAX_READINGS = 400;
-const MIN_PCT = 10;
-const HALF_LIFE_DAYS = 14;
-const DAY_MS = 86_400_000;
 const CLI = ["paseo", join(homedir(), ".local/bin/paseo"), "/usr/local/bin/paseo", "/opt/homebrew/bin/paseo"];
 
 /** One look at a provider's weekly quota: how much of it was used, and what that usage was worth at API rates. */
@@ -135,45 +132,6 @@ export async function loadQuota() {
   await load();
 }
 
-export const planLabel = (provider: Provider) => labels[provider] ?? null;
-export const liveReading = (provider: Provider) => live[provider] ?? null;
-
-const median = (values: { value: number; weight: number }[]) => {
-  const sorted = [...values].sort((a, b) => a.value - b.value);
-  const total = sorted.reduce((sum, item) => sum + item.weight, 0);
-  let run = 0;
-  for (const item of sorted) {
-    run += item.weight;
-    if (run >= total / 2) return item.value;
-  }
-  return sorted[sorted.length - 1]!.value;
-};
-
-const capacityOf = (reading: { usedPct: number; weighted: number }) => (reading.weighted / reading.usedPct) * 100;
-
-export interface Capacity {
-  /** What a full week of this provider's quota is worth at API rates, or null with nothing to go on. */
-  weekly: number | null;
-  lowConfidence: boolean;
-}
-
-/** The weekly capacity in weighted dollars, from the readings of 10% and up, recent ones counting more. */
-export function capacity(provider: Provider, now = Date.now()): Capacity {
-  const mine = readings.filter((reading) => reading.provider === provider && reading.weighted > 0);
-  const strong = mine.filter((reading) => reading.usedPct >= MIN_PCT);
-  if (strong.length > 0) {
-    return { weekly: median(strong.map((reading) => ({ value: capacityOf(reading), weight: 0.5 ** ((now - reading.at) / DAY_MS / HALF_LIFE_DAYS) }))), lowConfidence: false };
-  }
-  const latest = mine[mine.length - 1];
-  return latest ? { weekly: capacityOf(latest), lowConfidence: true } : { weekly: null, lowConfidence: false };
-}
-
-/** Readings (and the live one) whose quota window began in a period, as capacity in weekly weighted dollars. */
-export function measuredIn(provider: Provider, from: string, to: string): { weekly: number | null; measured: boolean } {
-  const inside = (windowStart: number) => localDay(windowStart) >= from && localDay(windowStart) <= to;
-  const stored = readings.filter((reading) => reading.provider === provider && inside(reading.windowStart));
-  const current = live[provider];
-  const measured = stored.length > 0 || Boolean(current && inside(current.windowStart));
-  const strong = stored.filter((reading) => reading.usedPct >= MIN_PCT && reading.weighted > 0);
-  return { weekly: strong.length > 0 ? median(strong.map((reading) => ({ value: capacityOf(reading), weight: 1 }))) : null, measured };
-}
+export const planLabels = () => ({ ...labels });
+export const liveReadings = () => live;
+export const storedReadings = () => readings;
